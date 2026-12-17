@@ -118,8 +118,13 @@ impl SvgProcessor {
     }
 
     fn convert_to_png(&self, svg_data: &str, width: u32, height: u32) -> ServiceResult<Vec<u8>> {
-        // Create options
-        let opt = Options::default();
+        // Create options. Images inside the SVG may only be inline data: URLs; never load a file
+        // from the container or any other href.
+        let mut opt = Options::default();
+        opt.image_href_resolver = usvg::ImageHrefResolver {
+            resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+            resolve_string: Box::new(|_, _| None),
+        };
 
         log::debug!("Parsing SVG with dimensions {}x{}", width, height);
         

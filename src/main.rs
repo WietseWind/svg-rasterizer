@@ -9,6 +9,7 @@ mod cache;
 mod rate_limit;
 mod error;
 mod health;
+mod net_guard;
 
 use crate::config::Config;
 use crate::cache::RedisCache;
@@ -36,11 +37,19 @@ async fn main() -> std::io::Result<()> {
     let rate_limiter = RateLimiter::new(redis_cache.clone());
     log::info!("Rate limiter initialized");
     
+    // Outbound fetches only reach public addresses: every DNS answer and every redirect hop is
+    // checked (see net_guard.rs). No system proxy: the guard must see the real target.
+    log::info!("Outbound URL guard: {} extra blocked range(s)", net_guard::init());
+
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .dns_resolver(Arc::new(net_guard::GuardedResolver))
+        .redirect(net_guard::redirect_policy())
+        .no_proxy()
         .build()
         .expect("Failed to create HTTP client");
-    log::info!("HTTP client created with 10s timeout");
+    log::info!("HTTP client created with 10s timeout, outbound URL guard on");
 
     // Create web::Data instances with correct types
     let config = web::Data::new(config);
