@@ -1895,6 +1895,7 @@ dependencies = [
  "chrono",
  "env_logger",
  "futures",
+ "hyper",
  "log",
  "redis",
  "reqwest",

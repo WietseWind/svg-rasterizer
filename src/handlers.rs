@@ -8,6 +8,7 @@ use crate::rate_limit::RateLimiter;
 use crate::svg::SvgProcessor;
 use crate::config::Config;
 use crate::error::{ServiceResult, ServiceError};
+use crate::net_guard;
 
 #[derive(Deserialize, Debug)]
 pub struct SvgRequest {
@@ -29,6 +30,13 @@ pub async fn rasterize_svg(
     if !rate_limiter.check_rate().await {
         log::warn!("Rate limit exceeded for request");
         return Err(ServiceError::RateLimitExceeded);
+    }
+
+    // Refuse URLs that point to non-public targets before anything else (also before the cache,
+    // so results cached before this check are not served).
+    if let Err(reason) = net_guard::validate_url(&req.url) {
+        log::warn!("Refused URL: {} ({})", req.url, reason);
+        return Err(ServiceError::ValidationError(reason.to_string()));
     }
 
     // Validate dimensions
@@ -57,7 +65,12 @@ pub async fn rasterize_svg(
         .await
         .map_err(|e| {
             log::error!("Failed to process SVG: {}", e);
-            ServiceError::SvgProcessingError(e.to_string())
+            // Do not pass fetch details (connection refused, DNS error, upstream HTTP status) to the
+            // caller: that text makes the service a port and host scanner. Checks on the content stay.
+            match e {
+                ServiceError::ValidationError(m) => ServiceError::ValidationError(m),
+                _ => ServiceError::SvgProcessingError("could not fetch or render the SVG".to_string()),
+            }
         })?;
     
     log::info!("SVG conversion completed in {:?}", start.elapsed());

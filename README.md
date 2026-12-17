@@ -47,6 +47,7 @@ Environment variables:
 - `REDIS_URL`: Redis connection string (default: redis://localhost:6379)
 - `MAX_DIMENSION`: Maximum allowed width/height (default: 4096)
 - `RUST_LOG`: Logging level (default: debug), e.g. debug, info, warn
+- `EXTRA_BLOCKED_CIDRS`: (Optional) comma-separated CIDR ranges that the service must never fetch from, e.g. your own public ranges (`198.51.100.0/24,2001:db8::/32`)
 
 ## Usage
 
@@ -58,7 +59,7 @@ GET /rasterize-svg
 
 ### Query Parameters
 
-- `url`: (Required) URL of the SVG to process
+- `url`: (Required) URL of the SVG to process. Only `http`/`https` on port 80/443, with a public host (see URL guard below)
 - `width`: (Optional) Output width in pixels (32-4096, default: 1024)
 - `height`: (Optional) Output height in pixels (32-4096, default: 1024)
 
@@ -99,6 +100,22 @@ The service automatically detects the client type and responds appropriately:
 - Invalid URLs: 400 Bad Request with error message
 - Rate limit exceeded: 429 Too Many Requests
 - Server errors: 500 Internal Server Error
+
+### URL guard (SSRF protection)
+
+The service fetches a caller-given URL, so it must never reach internal targets. `src/net_guard.rs`:
+
+- Refuses before the fetch (and before the cache): schemes other than `http`/`https`, ports other than 80/443,
+  user info (`user@host`), IP literals outside the public internet in any form (`127.1`, `0x7f000001`,
+  `[::ffff:127.0.0.1]`, NAT64/6to4 with an internal IPv4, ...), single-label names (docker service names) and
+  local or DNS-rebind names (`localhost`, `*.local`, `*.internal`, `nip.io`, `sslip.io`, `rbndr.us`, ...).
+- Checks every DNS answer in the HTTP client resolver: if any address of a name is not public, the name is refused.
+  The check runs on the address that is used for the connection, so DNS rebinding does not get around it.
+- Follows at most 3 redirects, and checks every redirect target in the same way.
+- Also refuses the ranges in `EXTRA_BLOCKED_CIDRS` (comma-separated CIDR list). Put your own public ranges there:
+  services in them may trust the egress address of this service.
+- Never shows fetch details (connection refused, DNS error, upstream HTTP status) to the caller.
+- Images inside an SVG may only be inline `data:` URLs.
 
 ## Rate Limiting
 
